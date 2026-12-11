@@ -115,6 +115,10 @@ from .speculative_decoding import (
     SpeculativeDecodingEngine,
     SpeculativeStats,
 )
+# Strata-inspired features (CPU inference optimizations)
+from .lookup_drafter import PromptLookupDrafter, ProposalResult
+from .adaptive_cache import AdaptiveCachePolicy, AdaptationConfig, ProfileSeeder
+from .conversation_cache import ConversationCheckpointCache, ConversationCacheConfig, Checkpoint
 # ONNX Runtime / TensorRT accelerated inference (lazy imports — requires onnxruntime)
 # Loaded via __getattr__ at bottom of file to avoid import errors when packages aren't installed.
 
@@ -197,6 +201,10 @@ __all__ = [
     "SpeculativeDecodingEngine", "SpeculativeStats",
     # OpenAI-compatible client backend (drop-in for agent frameworks)
     "OpenAIBackend", "VibeBladeOpenAI",
+    # Strata-inspired features (v1.5)
+    "PromptLookupDrafter", "ProposalResult",
+    "AdaptiveCachePolicy", "AdaptationConfig", "ProfileSeeder",
+    "ConversationCheckpointCache", "ConversationCacheConfig", "Checkpoint",
 ]
 
 
