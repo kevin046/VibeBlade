@@ -180,9 +180,47 @@ The core of VibeBlade's acceleration. A lightweight draft model proposes multipl
 | **N-gram** | Predicts from recent token history | Zero (no model) | Code, repetitive text |
 | **EAGLE** | Lightweight neural draft head | Small | General-purpose, high acceptance |
 | **DFlash** | Block diffusion conditioned on target hidden states | Medium | Qwen3 models, parallel block gen |
+| **DFlash2** | DFlash + adaptive block sizing + generalized layer hooks | Medium | Any model depth, auto-tuned block size |
 | **NEXTN** | N-gram + neural hybrid (sglang built-in) | Built-in | Qwen3.6 hybrid MoE+SSM |
 
 **Target backends:** sglang, vLLM, llama.cpp, any OpenAI-compatible HTTP server.
+
+### DFlash2 (adaptive block sizing)
+
+DFlash2 enhances the base DFlash algorithm with two key improvements:
+
+1. **Adaptive block sizing** — Block size automatically adjusts based on acceptance rate:
+   - Blocks shrink on low acceptance (less wasted compute)
+   - Blocks expand on high acceptance (more throughput)
+   - EMA smoothing prevents oscillation
+
+2. **Generalized layer hooks** — Works with any model depth, not just 32-layer models:
+   - `dflash2_layer_indices(n_layers)` computes optimal hook positions
+   - Scales from 16 to 128+ layers automatically
+
+```bash
+# Enable DFlash2 adaptive block sizing
+vibeblade serve --backend sglang --backend-url http://localhost:8000 \
+                --model qwen3.6-27b --draft dflash2 --max-draft 16
+
+# Configure DFlash2 parameters (Python API)
+from vibeblade.dflash import DFlashDraftHead
+
+dflash = DFlashDraftHead(
+    draft_model_name="z-lab/Qwen3-8B-DFlash-b16",
+    target_model_name="Qwen/Qwen3-8B",
+    use_dflash2=True,
+    dflash2_min_block=4,    # Minimum block size
+    dflash2_max_block=16,   # Maximum block size
+    dflash2_up_threshold=0.85,  # Expand blocks above 85% acceptance
+    dflash2_down_threshold=0.5, # Shrink blocks below 50% acceptance
+)
+```
+
+**When to use DFlash2:**
+- Your model has unusual depth (not 32/48 layers)
+- You want automatic block size tuning
+- Acceptance rate varies significantly during generation
 
 ```python
 from vibeblade.proxy_engine import ProxyEngine
