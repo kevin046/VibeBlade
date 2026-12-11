@@ -4,7 +4,7 @@ ToolRegistry — dynamic tool discovery and dispatch.
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 import inspect
-from .base import BaseTool, ToolResult, tool as tool_deco
+from .base import BaseTool, ToolResult
 
 
 class ToolRegistry:
@@ -30,9 +30,12 @@ class ToolRegistry:
         for param in sig.parameters.values():
             ann = param.annotation
             typ = "string"
-            if ann is int: typ = "integer"
-            elif ann is float: typ = "number"
-            elif ann is bool: typ = "boolean"
+            if ann is int:
+                typ = "integer"
+            elif ann is float:
+                typ = "number"
+            elif ann is bool:
+                typ = "boolean"
             props[param.name] = {"type": typ, "description": ""}
         schema = {
             "type": "object",

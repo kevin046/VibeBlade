@@ -71,12 +71,17 @@ void softmax_f32(float* x, int rows, int cols) {
             }
 #elif defined(TS_AVX2)
             __m256 vsum = _mm256_setzero_ps();
-            __m256 vrmax = _mm256_set1_ps(row_max);
             int i = 0;
             for (; i + 8 <= cols; i += 8) {
-                __m256 v = _mm256_exp_ps(_mm256_sub_ps(_mm256_loadu_ps(row + i), vrmax));
-                _mm256_storeu_ps(row + i, v);
-                vsum = _mm256_add_ps(vsum, v);
+                // Vectorized load/subtract, scalar exp, vectorized store
+                __m256 v = _mm256_loadu_ps(row + i);
+                __m256 shifted = _mm256_sub_ps(v, _mm256_set1_ps(row_max));
+                float tmp[8];
+                _mm256_storeu_ps(tmp, shifted);
+                for (int j = 0; j < 8; j++) tmp[j] = expf(tmp[j]);
+                __m256 expv = _mm256_loadu_ps(tmp);
+                _mm256_storeu_ps(row + i, expv);
+                vsum = _mm256_add_ps(vsum, expv);
             }
             // horizontal sum
             __m128 hi = _mm256_extractf128_ps(vsum, 1);
