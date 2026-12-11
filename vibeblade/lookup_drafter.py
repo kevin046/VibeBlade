@@ -19,9 +19,8 @@ Usage:
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 @dataclass
@@ -75,7 +74,7 @@ class OpenAddressingTable:
         # In practice, 8-way is enough for most workloads
         min_freq_idx = min(range(len(self.slots[slot])), 
                           key=lambda i: self.slots[slot][i].frequency)
-        old_entry = self.slots[slot].pop(min_freq_idx)
+        self.slots[slot].pop(min_freq_idx)
         entry = NgramEntry(context=key)
         self.slots[slot].append(entry)
         return entry
