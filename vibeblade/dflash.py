@@ -12,6 +12,11 @@ Key insight from the paper: "The target knows best" — a large target LLM's
 hidden features implicitly contain information about multiple future tokens.
 Conditioning the draft on target hidden features → high acceptance rates.
 
+DFlash2 enhancements (vibeblade/nvfp4/dflash2.py):
+  - Generalized layer hooks for any target depth (not just 32-layer Qwen3-4B)
+  - Adaptive block sizing based on acceptance rate
+  - Automatically scales draft depth with confidence
+
 Architecture:
   - DFlash draft model: small transformer with custom Qwen3DFlashAttention
   - Takes target_hidden (from target model) + noise_embedding (noisy block tokens)
@@ -53,6 +58,23 @@ from dataclasses import dataclass
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# ── DFlash2 enhancements (adaptive block sizing + generalized layer hooks) ──
+_DFLASH2_AVAILABLE = False
+try:
+    from .nvfp4.dflash2 import (
+        DFlash2Config,
+        dflash2_layer_indices,
+        make_dflash2_config,
+        next_block_size,
+    )
+    _DFLASH2_AVAILABLE = True
+except ImportError:
+    # DFlash2 module not available — graceful fallback to DFlash1
+    DFlash2Config = None
+    dflash2_layer_indices = None
+    make_dflash2_config = None
+    next_block_size = None
 
 # ── Lazy imports (torch + transformers are optional dependencies) ─────
 _torch = None
@@ -417,6 +439,13 @@ class DFlashDraftHead:
         trust_remote_code: bool = True,
         token: Optional[str] = None,
         target_vocab_size: Optional[int] = None,
+        use_dflash2: bool = True,
+        dflash2_min_block: int = 4,
+        dflash2_max_block: int = 16,
+        dflash2_block_step: int = 2,
+        dflash2_ema_alpha: float = 0.3,
+        dflash2_up_threshold: float = 0.85,
+        dflash2_down_threshold: float = 0.5,
     ):
         """
         Initialize DFlash draft head.
@@ -436,6 +465,13 @@ class DFlashDraftHead:
             token: HF token for gated models.
             target_vocab_size: Vocab size of the target model. Draft tokens outside
                 this range are clamped to prevent decode failures from vocab mismatch.
+            use_dflash2: Enable DFlash2 enhancements (adaptive block sizing, generalized layer hooks).
+            dflash2_min_block: Minimum block size for adaptive sizing (DFlash2).
+            dflash2_max_block: Maximum block size for adaptive sizing (DFlash2).
+            dflash2_block_step: Block size increment/decrement step (DFlash2).
+            dflash2_ema_alpha: EMA smoothing factor for acceptance rate (DFlash2).
+            dflash2_up_threshold: Acceptance rate threshold to increase block size (DFlash2).
+            dflash2_down_threshold: Acceptance rate threshold to decrease block size (DFlash2).
         """
         self.draft_model_name = draft_model_name
         self.target_model_name = target_model_name or draft_model_name
@@ -446,6 +482,19 @@ class DFlashDraftHead:
         self.trust_remote_code = trust_remote_code
         self.token = token
         self.target_vocab_size = target_vocab_size  # set by set_draft_model_dflash()
+
+        # DFlash2 enhancements
+        self.use_dflash2 = use_dflash2 and _DFLASH2_AVAILABLE
+        self._dflash2_config = None  # DFlash2Config or None
+        self._dflash2_layer_indices = None  # list[int] or None
+        if self.use_dflash2:
+            # DFlash2 config will be created in _ensure_loaded() when we know n_layers
+            self._dflash2_min_block = dflash2_min_block
+            self._dflash2_max_block = dflash2_max_block
+            self._dflash2_ema_alpha = dflash2_ema_alpha
+            self._dflash2_up_threshold = dflash2_up_threshold
+            self._dflash2_down_threshold = dflash2_down_threshold
+            logger.info(f"DFlash2 enabled: adaptive block sizing [{dflash2_min_block}, {dflash2_max_block}]")
 
         # Stats tracking
         self.stats = DFlashStats()
@@ -514,6 +563,13 @@ class DFlashDraftHead:
             num_target_layers = getattr(self._model.config, "num_target_layers", 32)
             self._target_layer_ids = build_target_layer_ids(num_target_layers, num_draft_layers)
 
+        # DFlash2: create config and generalized layer indices
+        if self.use_dflash2 and make_dflash2_config and dflash2_layer_indices:
+            num_target_layers = getattr(self._model.config, "num_target_layers", 32)
+            self._dflash2_config = make_dflash2_config(num_target_layers, block_size=self.block_size)
+            self._dflash2_layer_indices = list(dflash2_layer_indices(num_target_layers))
+            logger.info(f"DFlash2 layer hooks: {self._dflash2_layer_indices}")
+
         # Block size from config (override init arg)
         cfg_block_size = getattr(self._model.config, "block_size", None)
         if cfg_block_size is not None:
@@ -576,6 +632,14 @@ class DFlashDraftHead:
             else self.block_size
         )
         n_draft = max(n_draft, 1)
+
+        # DFlash2: adaptive block sizing based on acceptance rate
+        if self.use_dflash2 and self._dflash2_config and next_block_size:
+            acceptance = self.stats.acceptance_rate if self.stats.n_tokens_generated > 0 else 0.7
+            adapted = next_block_size(acceptance, n_draft, self._dflash2_config)
+            # Clamp to configured min/max
+            adapted = max(self._dflash2_min_block, min(self._dflash2_max_block, adapted))
+            n_draft = adapted
 
         # ── DFlash block diffusion (parallel single-pass drafting) ──────
         if target_hidden is not None:

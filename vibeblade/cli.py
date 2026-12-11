@@ -65,8 +65,8 @@ Examples:
                               help="API key for target backend (if required)")
 
     serve_parser.add_argument("--draft", default="ngram",
-                              choices=["ngram", "eagle", "dflash", "nextn", "none"],
-                              help="Draft strategy (default: ngram)")
+                              choices=["ngram", "eagle", "dflash", "dflash2", "nextn", "none"],
+                              help="Draft strategy (default: ngram). dflash2 adds adaptive block sizing + generalized layer hooks.")
     serve_parser.add_argument("--max-draft", type=int, default=8,
                               help="Maximum draft tokens per step (default: 8)")
     serve_parser.add_argument("--draft-model", default=None,
