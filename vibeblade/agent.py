@@ -19,7 +19,9 @@ import os
 import sys
 import json
 import re
-from typing import Optional, List, Dict, Any
+from typing import Optional, Dict, Any
+
+from vibeblade.tools import get_registry, ToolRegistry
 
 # ── Terminal helpers ──────────────────────────────────────────────────────────
 
@@ -89,8 +91,6 @@ class ChatHistory:
 
 # ── Tool Registry ─────────────────────────────────────────────────────────────
 
-from vibeblade.tools import get_registry
-
 def _build_tool_prompt(registry: ToolRegistry) -> str:
     """Append available tools to the system prompt."""
     tools = registry.list_tools()
@@ -116,7 +116,6 @@ def run_agent_loop(model_path: str, max_iters: int = 10):
     Tool-augmented agent chat. Max_iters caps tool-use depth.
     """
     from vibeblade import VibeBladeModel
-    from vibeblade.config import default_config
 
     print(f"{CYAN}Loading VibeBlade agent model…{RESET}")
     model = VibeBladeModel(model_path)

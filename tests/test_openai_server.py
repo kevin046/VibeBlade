@@ -14,8 +14,6 @@ pytest.importorskip("fastapi", reason="fastapi not installed")
 # starlette's TestClient needs httpx; without it the module must skip, not error at collection
 pytest.importorskip("httpx", reason="httpx not installed (needed by fastapi.testclient)")
 
-from fastapi.testclient import TestClient
-
 from vibeblade.openai_server import (
     ChatCompletionRequest,
     ChatMessage,

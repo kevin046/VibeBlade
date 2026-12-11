@@ -1,12 +1,10 @@
 """Tests for Strata-inspired features: lookup drafter, adaptive cache, conversation cache."""
 
-import pytest
 from vibeblade.lookup_drafter import PromptLookupDrafter, ProposalResult
 from vibeblade.adaptive_cache import AdaptiveCachePolicy, AdaptationConfig, ProfileSeeder
 from vibeblade.conversation_cache import (
     ConversationCheckpointCache,
     ConversationCacheConfig,
-    Checkpoint,
 )
 
 
@@ -44,7 +42,7 @@ class TestPromptLookupDrafter:
         
         # The suffix [1, 2, 3] appeared earlier, followed by [4, 5]
         # But sequential hint should find the most recent occurrence
-        result = drafter.propose([1, 2, 3])
+        drafter.propose([1, 2, 3])
         
         # Should have some proposal (either from hint or table)
         assert drafter.total_proposals == 1
@@ -54,7 +52,7 @@ class TestPromptLookupDrafter:
         drafter = PromptLookupDrafter(numeric_mode=True)
         
         # Arithmetic progression: 10, 20, 30 -> 40
-        result = drafter.propose([10, 20, 30])
+        drafter.propose([10, 20, 30])
         
         # Should detect arithmetic progression
         # (confidence may be medium since it's a simple pattern)
@@ -68,7 +66,7 @@ class TestPromptLookupDrafter:
         drafter.observe([1, 2, 3, 4])
         
         # Propose based on trigram [1, 2, 3]
-        result = drafter.propose([1, 2, 3])
+        drafter.propose([1, 2, 3])
         
         # In consensus mode, single occurrence may not be proposed
         assert drafter.total_proposals == 1

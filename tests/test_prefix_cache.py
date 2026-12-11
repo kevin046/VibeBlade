@@ -54,7 +54,8 @@ def test_list_and_numpy_tokens_share_a_key():
 def test_lru_eviction_respects_recency():
     cache = PrefixCache(max_entries=2)
     a, b, c = TOKENS, TOKENS[:-1] + [7], TOKENS[:-1] + [8]
-    cache.put(a, make_state()); cache.put(b, make_state(seed=1))
+    cache.put(a, make_state())
+    cache.put(b, make_state(seed=1))
     cache.get(a)                                   # refresh a
     cache.put(c, make_state(seed=2))               # evicts b (least recently used)
     assert cache.get(a) is not None
@@ -64,10 +65,10 @@ def test_lru_eviction_respects_recency():
 
 
 def test_memory_budget_evicts_oldest():
-    state = make_state()
     entry_bytes = 2 * 2 * 40 * 4 * 8 * 4           # k+v, 2 layers, (4, 40, 8) float32
     cache = PrefixCache(max_entries=16, max_memory_bytes=int(entry_bytes * 2.5))
-    cache.put(TOKENS, make_state()); cache.put(TOKENS[:-1] + [1], make_state(seed=1))
+    cache.put(TOKENS, make_state())
+    cache.put(TOKENS[:-1] + [1], make_state(seed=1))
     cache.put(TOKENS[:-1] + [2], make_state(seed=2))
     assert cache.stats()["entries"] == 2
     assert cache.stats()["memory_bytes"] == 2 * entry_bytes
@@ -108,7 +109,8 @@ def test_ttl_expiry(monkeypatch):
 def test_invalidate_and_clear():
     cache = PrefixCache()
     other = TOKENS[:-1] + [3]
-    cache.put(TOKENS, make_state()); cache.put(other, make_state(seed=1))
+    cache.put(TOKENS, make_state())
+    cache.put(other, make_state(seed=1))
     assert cache.invalidate(TOKENS) is True
     assert cache.invalidate(TOKENS) is False
     assert cache.stats()["entries"] == 1
@@ -120,7 +122,8 @@ def test_invalidate_and_clear():
 def test_stats_track_accesses():
     cache = PrefixCache()
     cache.put(TOKENS, make_state())
-    cache.get(TOKENS); cache.get(TOKENS)
+    cache.get(TOKENS)
+    cache.get(TOKENS)
     stats = cache.stats()
     assert stats["total_accesses"] == 2
     assert stats["max_entries"] == cache.max_entries
