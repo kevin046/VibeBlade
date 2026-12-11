@@ -2,6 +2,11 @@ name: Build
 
 on: [push, pull_request]
 
+# bash with pipefail: `pytest ... | tail` must fail the step when pytest fails.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,14 +27,21 @@ jobs:
           pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # Fail fast on a broken package import (main was unimportable for five
+      # commits because tracked files imported modules that were never committed).
+      - name: Import smoke test + tracked-import-closure guard
+        run: |
+          python -c "from vibeblade import VibeBladeModel, UnifiedMemoryPool, KVCache; print('Import OK')"
+          vibeblade --help > /dev/null
+          python -m pytest tests/test_import_closure.py -q
+
       - name: Debug environment
         run: |
           python --version
           pip list | grep -E 'pytest|numpy'
-          python -c "from vibeblade import VibeBladeModel, UnifiedMemoryPool, KVCache; print('Import OK')"
 
       - name: Run tests
-        run: pytest tests/ -v --tb=short 2>&1 | tail -50
+        run: pytest tests/ -v --tb=short 2>&1 | tail -60
 
       - name: Test import
         run: python -c "from vibeblade import VibeBladeModel, UnifiedMemoryPool, KVCache; print('OK')"

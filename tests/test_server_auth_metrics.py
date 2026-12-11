@@ -3,6 +3,7 @@
 import pytest
 
 pytest.importorskip("fastapi", reason="fastapi not installed")
+pytest.importorskip("httpx", reason="httpx not installed (needed by fastapi.testclient)")
 
 from fastapi.testclient import TestClient
 

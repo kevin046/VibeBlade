@@ -1,8 +1,9 @@
 """VibeBlade KV Cache — Memory-efficient key-value cache for transformer inference.
 
-Supports three storage modes:
+Supports four storage modes:
   - float16 (default): fast, 2 bytes per value
-  - int8: per-block INT8 quantization (~1.6x smaller), good accuracy
+  - float32: full precision, 4 bytes per value
+  - int8: per-block INT8 quantization (1.25 bytes per value, ~1.6x smaller)
   - Q4_0 quantized: ~0.56 bytes per value (3.5x smaller), slight quality loss
 """
 
@@ -10,7 +11,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from .kv_int8 import quantize_int8_block, dequantize_int8_block
+from .kv_int8 import (
+    quantize_int8_block,
+    dequantize_int8_block,
+    int8_block_bytes,
+)
 
 
 def _quant_q4_0(arr: np.ndarray) -> np.ndarray:
@@ -46,12 +51,12 @@ def _quant_q4_0(arr: np.ndarray) -> np.ndarray:
     # Pack nibbles: even index → low nibble, odd index → high nibble
     packed = qi[..., 0::2] | (qi[..., 1::2] << 4)
 
-    # Output: scale (2 bytes) + packed (16 bytes) = 18 bytes per block
-    out = np.empty(*orig_shape[:-1], n_blocks * 18, dtype=np.uint8)
-    scale_flat = scale.reshape(*orig_shape[:-1], n_blocks, 2)
-    packed_flat = packed.reshape(*orig_shape[:-1], n_blocks * 16)
-    out[..., :n_blocks * 2] = scale_flat.reshape(*orig_shape[:-1], n_blocks * 2).view(np.uint8)
-    out[..., n_blocks * 2:] = packed_flat
+    # Output: per block, 2 bytes f16 scale + 16 bytes packed nibbles
+    out = np.empty(orig_shape[:-1] + (n_blocks * 18,), dtype=np.uint8)
+    out_blocks = out.reshape(*orig_shape[:-1], n_blocks, 18)
+    scale_bytes = np.ascontiguousarray(scale).view(np.uint8)  # (..., n_blocks, 2)
+    out_blocks[..., :2] = scale_bytes
+    out_blocks[..., 2:] = packed  # (..., n_blocks, 16)
     return out
 
 
@@ -83,7 +88,7 @@ def _dequant_q4_0(packed: np.ndarray, kv_dim: int) -> np.ndarray:
     hi = ((nibbles >> 4) & 0x0F).astype(np.float32)
 
     # Interleave: lo[0], hi[0], lo[1], hi[1], ...
-    values = np.empty(*out_shape, n_blocks, block_size, dtype=np.float32)
+    values = np.empty(out_shape + (n_blocks, block_size), dtype=np.float32)
     values[..., 0::2] = lo
     values[..., 1::2] = hi
 
@@ -129,17 +134,27 @@ class KVCache:
         self.num_heads = num_heads
         self.head_dim = head_dim
         self.max_seq_len = max_seq_len
-        self._storage_dtype = storage_dtype
         self.dtype = dtype or np.float16
+
+        # Legacy alias: quantize=True selects the default quantized format
+        # (Q4_0) unless storage_dtype names a quantized format explicitly.
+        if quantize and storage_dtype == 'float16':
+            storage_dtype = 'q4_0'
+        if storage_dtype not in ('float16', 'float32', 'int8', 'q4_0'):
+            raise ValueError(
+                f"storage_dtype must be 'float16', 'float32', 'int8' or 'q4_0', "
+                f"got {storage_dtype!r}"
+            )
+        self.quantize = quantize
+        self._storage_dtype = storage_dtype
 
         kv_dim = num_heads * head_dim
         self._kv_dim = kv_dim
 
         # Determine storage mode
-        if storage_dtype == 'int8' or quantize:
+        if storage_dtype == 'int8':
             # INT8 storage: 1.25 bytes per value (8 vals + 2 byte scale per block)
-            n_blocks = (kv_dim + 7) // 8
-            bytes_per_dim = n_blocks * 9
+            bytes_per_dim = int8_block_bytes(kv_dim)
             self.k_cache = np.zeros(
                 (num_layers, max_seq_len, bytes_per_dim), dtype=np.uint8
             )
@@ -243,6 +258,11 @@ class KVCache:
             k = self.k_cache[layer_idx, 0, :, start:end, :]
             v = self.k_cache[layer_idx, 1, :, start:end, :]
             return k, v
+
+    @property
+    def storage_mode(self) -> str:
+        """Active storage format: 'float16', 'float32', 'int8' or 'q4_0'."""
+        return self._storage_mode
 
     @property
     def length(self) -> int:

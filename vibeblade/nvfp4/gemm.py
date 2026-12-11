@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .packing import BLOCK, dequant_nvfp4, fp8_e4m3_to_float32
+from .packing import BLOCK, fp8_e4m3_to_float32
 
 _TORCH_WARNED = False
 
@@ -80,8 +80,6 @@ def nvfp4_gemm(x: np.ndarray, packed_w: np.ndarray, scales: np.ndarray,
             pass  # fall through to portable path on any layout mismatch
 
     # Portable: dequant W row-block-wise, plain matmul
-    out_dim = packed_w.shape[0]
-    in_dim = packed_w.shape[1] * 2
     w = _dequant_matrix(packed_w, scales, tensor_scale)
     return (x @ w.T).astype(np.float32)
 
@@ -115,13 +113,8 @@ def _gemm_scaled_mm(x, packed_w, scales, tensor_scale):
 
     xt = torch.from_numpy(x).to("cuda", torch.bfloat16 if x.dtype == np.float32 else torch.float16)
     w_packed = torch.from_numpy(packed_w).to("cuda", torch.uint8)
-    sc = torch.from_numpy(scales).to("cuda", torch.uint8)
 
     w_f4 = w_packed.view(torch.float4_e2m1fn_x2)  # (out_dim, in_dim/2)
-    sc_f8 = sc.view(torch.float8_e4m3fn)
-
-    blocks_per_row = in_dim // BLOCK
-    sc_mat = sc_f8.reshape(out_dim, blocks_per_row)
 
     # scale_mm requires swizzled scale layout on Blackwell
     sw = swizzle_block_scales(scales, out_dim, in_dim)

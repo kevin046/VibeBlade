@@ -19,7 +19,6 @@ so the generalization is strictly backward compatible.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List
 
 
 @dataclass(frozen=True)

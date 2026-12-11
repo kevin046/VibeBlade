@@ -1,16 +1,12 @@
 """Unit tests for the NVFP4 + DFlash2 package (CPU-only, no torch needed)."""
 
-import sys
-
-sys.path.insert(0, "/home/ubuntu/vibeblade")
-
 import numpy as np
 
 from vibeblade.nvfp4.packing import (
     E2M1_LUT, encode_fp4, decode_fp4_packed, fp8_e4m3_to_float32,
-    dequant_nvfp4, pack_weights, BLOCK,
+    dequant_nvfp4, pack_weights,
 )
-from vibeblade.nvfp4.gemm import nvfp4_gemm, _dequant_matrix, has_fp4_tensor_cores
+from vibeblade.nvfp4.gemm import nvfp4_gemm, has_fp4_tensor_cores
 from vibeblade.nvfp4.dflash2 import (
     dflash2_layer_indices, make_dflash2_config, next_block_size,
 )

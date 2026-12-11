@@ -19,7 +19,6 @@ import json
 import os
 import struct
 from dataclasses import dataclass, field
-from typing import Optional
 
 import numpy as np
 

@@ -195,6 +195,8 @@ __all__ = [
     "TargetBackend", "TargetLogits", "GenerateResult", "create_target_backend", "sample_from_logits",
     "DraftHead", "NgramDraftHead", "EAGLEDraftHead", "DFlashDraftHead", "NEXTNDraftHead", "create_draft_head",
     "SpeculativeDecodingEngine", "SpeculativeStats",
+    # OpenAI-compatible client backend (drop-in for agent frameworks)
+    "OpenAIBackend", "VibeBladeOpenAI",
 ]
 
 
@@ -263,7 +265,7 @@ class VibeBladeModel:
                 from vibeblade._vibeblade_native import VibeBladeFast
                 self._cpp_engine = VibeBladeFast()
                 self._cpp_engine.load(str(path))
-                print(f"   C++ engine: VibeBladeFast loaded")
+                print("   C++ engine: VibeBladeFast loaded")
             except Exception as e:
                 print(f"   C++ engine: unavailable ({type(e).__name__}: {str(e)[:60]})")
 

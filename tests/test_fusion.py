@@ -2,12 +2,8 @@
 
 import asyncio
 import json
-import sys
 import threading
-import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
-
-sys.path.insert(0, "/home/ubuntu/vibeblade")
 
 from vibeblade.fusion import (
     EngineSpec, FusionRouter, FusionEngine, SpeedTier,
