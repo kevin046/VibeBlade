@@ -6,7 +6,7 @@
 #include <cstring>
 #include <algorithm>
 
-#ifdef TS_AVX512F
+#if defined(TS_AVX512F) || defined(TS_AVX2)
 #include <immintrin.h>
 #endif
 

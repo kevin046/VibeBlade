@@ -2,7 +2,7 @@
 ToolRegistry — dynamic tool discovery and dispatch.
 """
 from __future__ import annotations
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 import inspect
 from .base import BaseTool, ToolResult, tool as tool_deco
 
