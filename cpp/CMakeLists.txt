@@ -22,6 +22,49 @@ else()
   message(STATUS "CUDA: OFF (build with -DVIBEBLADE_CUDA=ON to enable)")
 endif()
 
+# ── ROCm Support (optional, requires ROCm 6.0+) ──
+option(VIBEBLADE_ROCM "Enable ROCm GPU acceleration (AMD GPUs)" OFF)
+
+if(VIBEBLADE_ROCM)
+  # Find ROCm
+  if(NOT DEFINED ROCM_PATH)
+    set(ROCM_PATH /opt/rocm)
+  endif()
+  
+  find_path(ROCM_INCLUDE_DIR hip/hip_runtime.h
+    HINTS ${ROCM_PATH}/include
+  )
+  find_library(ROCM_HIP_LIBRARY hip
+    HINTS ${ROCM_PATH}/lib
+  )
+  find_library(ROCM_ROCBLAS_LIBRARY rocblas
+    HINTS ${ROCM_PATH}/lib
+  )
+  
+  if(NOT ROCM_INCLUDE_DIR OR NOT ROCM_HIP_LIBRARY OR NOT ROCM_ROCBLAS_LIBRARY)
+    message(FATAL_ERROR "ROCm not found. Install ROCm 6.0+ or set -DROCM_PATH=<path>")
+  endif()
+  
+  message(STATUS "ROCm: ON (path: ${ROCM_PATH})")
+  message(STATUS "ROCm: HIP library: ${ROCM_HIP_LIBRARY}")
+  message(STATUS "ROCm: rocBLAS library: ${ROCM_ROCBLAS_LIBRARY}")
+  
+  set(VIBEBLADE_ROCM_SOURCES
+    src/hip_backend.cpp
+    src/hip_kernels.cpp
+  )
+  
+  # HIP compilation flags
+  set(HIP_FLAGS "-fPIC")
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    list(APPEND HIP_FLAGS "-g -O0")
+  else()
+    list(APPEND HIP_FLAGS "-O3 -DNDEBUG")
+  endif()
+else()
+  message(STATUS "ROCm: OFF (build with -DVIBEBLADE_ROCM=ON to enable)")
+endif()
+
 # ── OpenMP DISABLED ──
 # GCC on ARM64 auto-enables -flto via -fopenmp, which causes ODR violations
 # with pybind11's std::string ABI. VibeBlade uses per-thread parallelism
@@ -144,6 +187,7 @@ pybind11_add_module(_vibeblade_native
  src/sampler.cpp
  src/fast_model.cpp
  ${VIBEBLADE_CUDA_SOURCES}
+ ${VIBEBLADE_ROCM_SOURCES}
 )
 
 target_include_directories(_vibeblade_native PRIVATE
@@ -161,6 +205,14 @@ if(VIBEBLADE_CUDA)
   )
   target_compile_definitions(_vibeblade_native PRIVATE VIBEBLADE_USE_CUDA)
   target_link_libraries(_vibeblade_native PRIVATE CUDA::cublas CUDA::cudart)
+endif()
+
+# ── ROCm target properties (after target creation) ──
+if(VIBEBLADE_ROCM)
+  target_compile_definitions(_vibeblade_native PRIVATE VIBEBLADE_USE_ROCM)
+  target_include_directories(_vibeblade_native PRIVATE ${ROCM_INCLUDE_DIR})
+  target_link_libraries(_vibeblade_native PRIVATE ${ROCM_HIP_LIBRARY} ${ROCM_ROCBLAS_LIBRARY})
+  target_compile_options(_vibeblade_native PRIVATE ${HIP_FLAGS})
 endif()
 
 # Set optimization flags — cross-compiler (GCC/Clang/MSVC)
