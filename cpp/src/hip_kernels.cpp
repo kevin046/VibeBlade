@@ -506,64 +506,318 @@ void fused_sdpa(
 
 // ── Dequantization kernels ──
 // Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K, F16
-// (Implementation similar to CUDA version, omitted for brevity)
-// These would be copied from cuda_kernels.cu with minor adjustments
+// Ported from CUDA with HIP compatibility
+
+// Q4_0: 32 values per block, 4-bit packed + f16 scale
+__global__ void dequant_q4_0_kernel(
+    const void* __restrict__ blocks_ptr,
+    float* __restrict__ out,
+    int64_t n
+) {
+    struct block_q4_0 { uint16_t d; uint8_t qs[16]; };
+    const block_q4_0* blocks = (const block_q4_0*)blocks_ptr;
+
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+
+    int64_t block_idx = idx / 32;
+    int64_t within = idx % 32;
+
+    const block_q4_0& b = blocks[block_idx];
+    float d = __half2float(__ushort_as_half(b.d));
+    int q = (b.qs[within >> 1] >> (4 * (within & 1))) & 0xF;
+    out[idx] = (q - 8) * d;
+}
 
 void dequantize_row_q4_0(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q4_0 dequantization for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_q4_0_kernel<<<grid, block, 0, s>>>(d_blocks, d_out, n);
+}
+
+// Q4_1: 32 values per block, 4-bit packed + f16 scale + f16 min
+__global__ void dequant_q4_1_kernel(
+    const void* __restrict__ blocks_ptr,
+    float* __restrict__ out,
+    int64_t n
+) {
+    struct block_q4_1 { uint16_t d; uint16_t m; uint8_t qs[16]; };
+    const block_q4_1* blocks = (const block_q4_1*)blocks_ptr;
+
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+
+    int64_t block_idx = idx / 32;
+    int64_t within = idx % 32;
+
+    const block_q4_1& b = blocks[block_idx];
+    float d = __half2float(__ushort_as_half(b.d));
+    float m = __half2float(__ushort_as_half(b.m));
+    int q = (b.qs[within >> 1] >> (4 * (within & 1))) & 0xF;
+    out[idx] = d * q + m;
 }
 
 void dequantize_row_q4_1(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q4_1 dequantization for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_q4_1_kernel<<<grid, block, 0, s>>>(d_blocks, d_out, n);
 }
 
-void dequantize_row_q5_0(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q5_0 dequantization for HIP
-}
+// Q8_0: 32 values per block, 8-bit + f16 scale
+__global__ void dequant_q8_0_kernel(
+    const void* __restrict__ blocks_ptr,
+    float* __restrict__ out,
+    int64_t n
+) {
+    struct block_q8_0 { uint16_t d; int8_t qs[32]; };
+    const block_q8_0* blocks = (const block_q8_0*)blocks_ptr;
 
-void dequantize_row_q5_1(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q5_1 dequantization for HIP
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+
+    int64_t block_idx = idx / 32;
+    int64_t within = idx % 32;
+
+    const block_q8_0& b = blocks[block_idx];
+    float d = __half2float(__ushort_as_half(b.d));
+    out[idx] = b.qs[within] * d;
 }
 
 void dequantize_row_q8_0(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q8_0 dequantization for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_q8_0_kernel<<<grid, block, 0, s>>>(d_blocks, d_out, n);
+}
+
+// Q5_0: 32 values per block, 4 low bits + 1 high bit
+__global__ void dequant_q5_0_kernel(
+    const void* __restrict__ blocks_ptr,
+    float* __restrict__ out,
+    int64_t n
+) {
+    struct block_q5_0 { uint16_t d; uint8_t qh[4]; uint8_t qs[16]; };
+    const block_q5_0* blocks = (const block_q5_0*)blocks_ptr;
+
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+
+    int64_t block_idx = idx / 32;
+    int64_t within = idx % 32;
+
+    const block_q5_0& b = blocks[block_idx];
+    float d = __half2float(__ushort_as_half(b.d));
+    int ql = (b.qs[within >> 1] >> (4 * (within & 1))) & 0xF;
+    int qh_bit = (b.qh[within >> 3] >> (within & 7)) & 1;
+    int q = ql | (qh_bit << 4);
+    out[idx] = (q - 16) * d;
+}
+
+void dequantize_row_q5_0(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_q5_0_kernel<<<grid, block, 0, s>>>(d_blocks, d_out, n);
+}
+
+// Q5_1: Q5_0 + f16 min
+__global__ void dequant_q5_1_kernel(
+    const void* __restrict__ blocks_ptr,
+    float* __restrict__ out,
+    int64_t n
+) {
+    struct block_q5_1 { uint16_t d; uint16_t m; uint8_t qh[4]; uint8_t qs[16]; };
+    const block_q5_1* blocks = (const block_q5_1*)blocks_ptr;
+
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+
+    int64_t block_idx = idx / 32;
+    int64_t within = idx % 32;
+
+    const block_q5_1& b = blocks[block_idx];
+    float d = __half2float(__ushort_as_half(b.d));
+    float m = __half2float(__ushort_as_half(b.m));
+    int ql = (b.qs[within >> 1] >> (4 * (within & 1))) & 0xF;
+    int qh_bit = (b.qh[within >> 3] >> (within & 7)) & 1;
+    int q = ql | (qh_bit << 4);
+    out[idx] = d * q + m;
+}
+
+void dequantize_row_q5_1(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_q5_1_kernel<<<grid, block, 0, s>>>(d_blocks, d_out, n);
+}
+
+// FP16 to FP32 dequant
+__global__ void dequant_f16_kernel(const void* __restrict__ f16_ptr, float* __restrict__ out, int64_t n) {
+    int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    const uint16_t* f16 = (const uint16_t*)f16_ptr;
+    out[idx] = __half2float(__ushort_as_half(f16[idx]));
 }
 
 void dequantize_row_f16(const void* d_f16, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement F16 dequantization for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int block = 256;
+    int grid = (n + block - 1) / block;
+    dequant_f16_kernel<<<grid, block, 0, s>>>(d_f16, d_out, n);
 }
 
+// K-quant formats: Complex super-block format
+// For now, these fall back to CPU (same as CUDA implementation)
 void dequantize_row_q4_k(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q4_K dequantization for HIP
+    // K-quant dequant on GPU: TODO — uses complex super-block format
+    throw std::runtime_error("Q4_K GPU dequant not yet implemented — use CPU fallback");
 }
 
 void dequantize_row_q5_k(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q5_K dequantization for HIP
+    throw std::runtime_error("Q5_K GPU dequant not yet implemented — use CPU fallback");
 }
 
 void dequantize_row_q6_k(const void* d_blocks, float* d_out, int64_t n, void* stream_ptr) {
-    // TODO: Implement Q6_K dequantization for HIP
+    throw std::runtime_error("Q6_K GPU dequant not yet implemented — use CPU fallback");
 }
 
+// ── Generic GEMV with inline dequant on GPU ──
+// For quantized types we support on GPU (Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, F16, F32):
+// 1. Dequantize the weight matrix to fp32 on GPU
+// 2. Use rocBLAS gemv
+// For K-quants (Q4_K, Q5_K, Q6_K): fall back to CPU
 void gemv_dequant(
-    const float* d_x, const void* d_weights, float* d_y,
-    int K, int M, int ggml_type, float* d_scratch, void* stream_ptr
+    const float* d_x, const void* d_weights,
+    float* d_y, int K, int M,
+    int ggml_type,
+    float* d_scratch,
+    void* stream_ptr
 ) {
-    // TODO: Implement GPU-side dequant + GEMV fusion for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+
+    // Dequantize weight row(s) to fp32 scratch buffer
+    int64_t n_elements = (int64_t)M * K;
+    switch (ggml_type) {
+        case 0: // GGML_TYPE_F32
+            // Already fp32, no dequant needed
+            gemv_f32(static_cast<const float*>(d_weights), d_x, d_y, M, K, 1.0f, 0.0f, s);
+            return;
+        case 1: // GGML_TYPE_F16
+            dequantize_row_f16(d_weights, d_scratch, n_elements, s);
+            break;
+        case 2: // GGML_TYPE_Q4_0
+            dequantize_row_q4_0(d_weights, d_scratch, n_elements, s);
+            break;
+        case 3: // GGML_TYPE_Q4_1
+            dequantize_row_q4_1(d_weights, d_scratch, n_elements, s);
+            break;
+        case 6: // GGML_TYPE_Q5_0
+            dequantize_row_q5_0(d_weights, d_scratch, n_elements, s);
+            break;
+        case 7: // GGML_TYPE_Q5_1
+            dequantize_row_q5_1(d_weights, d_scratch, n_elements, s);
+            break;
+        case 8: // GGML_TYPE_Q8_0
+            dequantize_row_q8_0(d_weights, d_scratch, n_elements, s);
+            break;
+        default:
+            // K-quants not yet supported on GPU
+            throw std::runtime_error("GPU gemv_dequant: unsupported quant type " + std::to_string(ggml_type));
+    }
+
+    // Now compute GEMV with dequantized fp32 weights
+    gemv_f32(d_scratch, d_x, d_y, M, K, 1.0f, 0.0f, s);
+}
+
+// ── Token embedding lookup ──
+__global__ void embedding_lookup_kernel(
+    const void* embeddings,
+    const int* token_ids,
+    float* out,
+    int seq_len, int hidden_dim, int vocab_size,
+    int ggml_type
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = seq_len * hidden_dim;
+    if (idx >= total) return;
+
+    int s = idx / hidden_dim;
+    int d = idx % hidden_dim;
+
+    int tok = token_ids[s];
+    if (tok < 0 || tok >= vocab_size) {
+        out[idx] = 0.0f;
+        return;
+    }
+
+    // This kernel only handles F32 and F16 embeddings
+    if (ggml_type == 0) { // F32
+        const float* emb = (const float*)embeddings;
+        out[idx] = emb[tok * hidden_dim + d];
+    } else if (ggml_type == 1) { // F16
+        const uint16_t* emb = (const uint16_t*)embeddings;
+        out[idx] = __half2float(__ushort_as_half(emb[tok * hidden_dim + d]));
+    }
 }
 
 void embedding_lookup(
-    const void* d_embeddings, const int* d_token_ids, float* d_out,
-    int seq_len, int hidden_dim, int vocab_size, int ggml_type, void* stream_ptr
+    const void* d_embeddings,
+    const int* d_token_ids,
+    float* d_out,
+    int seq_len, int hidden_dim, int vocab_size,
+    int ggml_type,
+    void* stream_ptr
 ) {
-    // TODO: Implement embedding lookup for HIP
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    int total = seq_len * hidden_dim;
+    int block = 256;
+    int grid = (total + block - 1) / block;
+    embedding_lookup_kernel<<<grid, block, 0, s>>>(
+        d_embeddings, d_token_ids, d_out,
+        seq_len, hidden_dim, vocab_size, ggml_type
+    );
 }
 
+// ── MoE top-k (simple version — runs on CPU for now, GPU future) ──
+__host__
 void moe_top_k(
-    const float* d_router_logits, int* d_top_indices, float* d_top_weights,
-    int n_experts, int k, void* stream_ptr
+    const float* d_router_logits,
+    int* d_top_indices, float* d_top_weights,
+    int n_experts, int k,
+    void* stream_ptr
 ) {
-    // TODO: Implement MoE top-k routing for HIP
+    // For small n_experts (typically 64-128), CPU is faster
+    // due to PCIe transfer overhead. Download, compute, upload.
+    std::vector<float> logits(n_experts);
+    hipStream_t s = stream_ptr ? (hipStream_t)stream_ptr : 0;
+    HIP_CHECK(hipMemcpyAsync(logits.data(), d_router_logits,
+        n_experts * sizeof(float), hipMemcpyDeviceToHost, s));
+    if (s) HIP_CHECK(hipStreamSynchronize(s));
+
+    // Top-k selection
+    std::vector<std::pair<float, int>> indexed(n_experts);
+    for (int i = 0; i < n_experts; i++) indexed[i] = {logits[i], i};
+    std::partial_sort(indexed.begin(), indexed.begin() + k, indexed.end(),
+        [](const auto& a, const auto& b) { return a.first > b.first; });
+
+    float sum = 0.0f;
+    std::vector<int> top_idx(k);
+    std::vector<float> top_w(k);
+    for (int i = 0; i < k; i++) {
+        top_idx[i] = indexed[i].second;
+        top_w[i] = indexed[i].first;
+        sum += top_w[i];
+    }
+    if (sum > 1e-12f) {
+        for (int i = 0; i < k; i++) top_w[i] /= sum;
+    }
+
+    HIP_CHECK(hipMemcpyAsync(d_top_indices, top_idx.data(),
+        k * sizeof(int), hipMemcpyHostToDevice, s));
+    HIP_CHECK(hipMemcpyAsync(d_top_weights, top_w.data(),
+        k * sizeof(float), hipMemcpyHostToDevice, s));
 }
 
 } // namespace hip

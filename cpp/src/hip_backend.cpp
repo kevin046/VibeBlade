@@ -46,6 +46,7 @@ void HipBackend::init(const FastConfig& cfg) {
     d_hidden_buf_.alloc(hidden_dim_ * sizeof(float));
     d_normed_buf_.alloc(hidden_dim_ * sizeof(float));
     d_logits_buf_.alloc(vocab_size_ * sizeof(float));
+    d_dequant_scratch_.alloc(intermediate_dim_ * 4 * sizeof(float)); // Scratch for dequant + GEMV fusion
 
     // Initialize layer GPU weights containers
     layer_gpu_.resize(n_layers_);
